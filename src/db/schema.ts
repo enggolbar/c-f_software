@@ -636,7 +636,7 @@ export const clientInvoicePayments = mysqlTable(
   },
   (table) => [
     index('idx_client_invoice_payments_tenant_invoice').on(table.tenantId, table.invoiceId),
-    foreignKey({ columns: [table.tenantId, table.invoiceId], foreignColumns: [invoices.tenantId, invoices.id] }).onDelete('cascade'),
+    foreignKey({ columns: [table.tenantId, table.invoiceId], foreignColumns: [invoices.tenantId, invoices.id], name: 'fk_client_invoice_payments_tenant_invoice' }).onDelete('cascade'),
   ]
 );
 
@@ -675,7 +675,7 @@ export const supplierBillPayments = mysqlTable(
   },
   (table) => [
     index('idx_supplier_bill_payments_tenant_bill').on(table.tenantId, table.billId),
-    foreignKey({ columns: [table.tenantId, table.billId], foreignColumns: [supplierBills.tenantId, supplierBills.id] }).onDelete('cascade'),
+    foreignKey({ columns: [table.tenantId, table.billId], foreignColumns: [supplierBills.tenantId, supplierBills.id], name: 'fk_supplier_bill_payments_tenant_bill' }).onDelete('cascade'),
   ]
 );
 
