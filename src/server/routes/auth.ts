@@ -16,6 +16,7 @@ import {
 import { ensureSeeded } from '../../db/seed.ts';
 import { hashPassword, hashToken, signAccessToken, verifyPassword } from '../lib/auth-utils.ts';
 import { writeAuditLog } from '../lib/audit.ts';
+import { ensurePlatformTenant } from '../lib/platform-tenant.ts';
 import { AuthRequest, loadUserRolesAndPermissions, requireAuth } from '../middleware/auth.ts';
 import { resolveTenant } from '../middleware/tenant.ts';
 import { createRateLimiter } from '../middleware/rate-limit.ts';
@@ -174,43 +175,7 @@ router.post('/claim-admin', authRateLimiter, async (req, res) => {
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const passwordHash = await hashPassword(parsed.data.password);
-    let [defaultTenant] = await db.select().from(tenants).orderBy(tenants.id).limit(1);
-    if (!defaultTenant) {
-      const [basicPlan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.code, 'basic')).limit(1);
-      if (!basicPlan) return res.status(503).json({ error: 'Platform setup is not ready. Please contact support.' });
-      const platformExpiry = new Date('2099-12-31T23:59:59.000Z');
-      [defaultTenant] = await insertAndFetch(db, tenants, {
-        companyCode: 'ANZ-PLATFORM',
-        name: 'ANZ Hi-Tech Solutions',
-        tradeName: 'ANZ Hi-Tech Solutions',
-        email: parsed.data.email.trim().toLowerCase(),
-        phone: '',
-        status: 'active',
-        planId: basicPlan.id,
-        subscriptionExpiresAt: platformExpiry,
-      });
-      await db.insert(companies).values({
-        tenantId: defaultTenant.id,
-        registeredName: 'ANZ Hi-Tech Solutions',
-        tradeName: 'ANZ Hi-Tech Solutions',
-        email: parsed.data.email.trim().toLowerCase(),
-        phone: '',
-        city: 'Chattogram',
-        invoicePrefix: 'ANZ-INV-',
-        jobPrefixImport: 'ANZ-IMP-',
-        jobPrefixExport: 'ANZ-EXP-',
-        defaultCurrency: 'BDT',
-      });
-      await db.insert(tenantSubscriptions).values({
-        tenantId: defaultTenant.id,
-        planId: basicPlan.id,
-        status: 'active',
-        billingCycle: 'annual',
-        amountBdt: '0.00',
-        expiresAt: platformExpiry,
-        paymentRef: 'PLATFORM-BOOTSTRAP',
-      });
-    }
+    const defaultTenant = await ensurePlatformTenant(normalizedEmail);
     const [superAdminRole] = await db.select().from(roles).where(eq(roles.slug, 'super_admin')).limit(1);
 
     const existingUser = await db

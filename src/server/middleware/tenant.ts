@@ -1,9 +1,10 @@
 import { Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
-import { tenants } from '../../db/schema.ts';
+import { tenants, users, userRoles } from '../../db/schema.ts';
 import { AuthRequest } from './auth.ts';
 import { writeAuditLog } from '../lib/audit.ts';
+import { ensurePlatformTenant } from '../lib/platform-tenant.ts';
 
 /**
  * Mandatory Server-Side Tenant Resolution Middleware:
@@ -20,6 +21,13 @@ export const resolveTenant = async (req: AuthRequest, res: Response, next: NextF
 
     const requestedSwitchHeader = req.headers['x-superadmin-tenant-id'];
     let resolvedTenantId = req.authUser.tenantId;
+    if (!resolvedTenantId && req.authUser.isSuperAdmin) {
+      const platformTenant = await ensurePlatformTenant(req.authUser.email);
+      await db.update(users).set({ tenantId: platformTenant.id, updatedAt: new Date() }).where(eq(users.id, req.authUser.id));
+      await db.update(userRoles).set({ tenantId: platformTenant.id }).where(eq(userRoles.userId, req.authUser.id));
+      req.authUser.tenantId = platformTenant.id;
+      resolvedTenantId = platformTenant.id;
+    }
     let isImpersonated = false;
 
     if (requestedSwitchHeader !== undefined && String(requestedSwitchHeader).trim() !== '') {
