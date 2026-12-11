@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, insertAndFetch, updateAndFetch } from '../../db/index.ts';
 import {
@@ -7,6 +8,7 @@ import {
   loginSessions,
   roles,
   subscriptionPlans,
+  tenantSubscriptions,
   tenants,
   userRoles,
   users,
@@ -37,6 +39,99 @@ const claimAdminSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters').max(100),
 });
 
+const signupSchema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  companyName: z.string().trim().min(2).max(200),
+  email: z.string().email().max(191),
+  phone: z.string().trim().max(50).optional().default(''),
+  password: z.string().min(8).max(100),
+});
+
+// Customer account requests create an isolated, disabled tenant until Super Admin approval.
+router.post('/signup', authRateLimiter, async (req, res) => {
+  try {
+    await ensureSeeded();
+    const parsed = signupSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sign-up details.' });
+    const data = parsed.data;
+    const email = data.email.trim().toLowerCase();
+    const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    if (existing) return res.status(409).json({ error: 'An account request already exists for this email.' });
+    const [plan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.code, 'basic')).limit(1);
+    const [companyAdminRole] = await db.select().from(roles).where(eq(roles.slug, 'company_admin')).limit(1);
+    if (!plan || !companyAdminRole) return res.status(503).json({ error: 'Sign-up is temporarily unavailable.' });
+    const passwordHash = await hashPassword(data.password);
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const companyCode = `CNF-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
+
+    const created = await db.transaction(async (tx) => {
+      const [tenant] = await insertAndFetch(tx, tenants, {
+        companyCode,
+        name: data.companyName,
+        tradeName: data.companyName,
+        email,
+        phone: data.phone,
+        status: 'pending',
+        planId: plan.id,
+        subscriptionExpiresAt: expiresAt,
+        timezone: 'Asia/Dhaka',
+        baseCurrency: 'BDT',
+      });
+      const [user] = await insertAndFetch(tx, users, {
+        tenantId: tenant.id,
+        email,
+        fullName: data.fullName,
+        phone: data.phone,
+        designation: 'Company Administrator',
+        passwordHash,
+        isSuperAdmin: false,
+        status: 'pending',
+      });
+      await tx.insert(companies).values({
+        tenantId: tenant.id,
+        registeredName: data.companyName,
+        tradeName: data.companyName,
+        email,
+        phone: data.phone,
+        city: 'Chattogram',
+        invoicePrefix: `${companyCode}-INV-`,
+        jobPrefixImport: `${companyCode}-IMP-`,
+        jobPrefixExport: `${companyCode}-EXP-`,
+        defaultCurrency: 'BDT',
+      });
+      await tx.insert(tenantSubscriptions).values({
+        tenantId: tenant.id,
+        planId: plan.id,
+        status: 'pending',
+        billingCycle: 'monthly',
+        amountBdt: '0.00',
+        expiresAt,
+        paymentRef: 'PENDING-APPROVAL',
+      });
+      await tx.insert(userRoles).values({ tenantId: tenant.id, userId: user.id, roleId: companyAdminRole.id });
+      return { tenant, user };
+    });
+    await writeAuditLog({
+      tenantId: created.tenant.id,
+      userId: created.user.id,
+      userEmail: email,
+      action: 'SIGNUP_REQUESTED',
+      module: 'auth',
+      resourceType: 'tenant',
+      resourceId: created.tenant.id,
+      ipAddress: req.ip || '',
+      details: { companyCode, approvalRequired: true },
+    });
+    return res.status(202).json({
+      message: 'Your account request has been submitted. You can sign in after Super Admin approval.',
+      company: { name: created.tenant.name, email: created.tenant.email },
+    });
+  } catch (error) {
+    console.error('Customer sign-up failed:', error);
+    return res.status(500).json({ error: 'Unable to submit your account request.' });
+  }
+});
+
 // Check if a first-run local Super Admin password can be claimed
 router.get('/bootstrap-status', async (_req, res) => {
   try {
@@ -44,7 +139,7 @@ router.get('/bootstrap-status', async (_req, res) => {
     const localAdmins = await db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.isSuperAdmin, true), isNotNull(users.passwordHash)))
+      .where(eq(users.isSuperAdmin, true))
       .limit(1);
 
     return res.json({
@@ -56,7 +151,7 @@ router.get('/bootstrap-status', async (_req, res) => {
   }
 });
 
-// One-time atomic first-run local Super Admin setup (locks permanently once claimed)
+// One-time first-run local Super Admin setup (locks permanently once an admin exists)
 router.post('/claim-admin', authRateLimiter, async (req, res) => {
   try {
     await ensureSeeded();
@@ -68,7 +163,7 @@ router.post('/claim-admin', authRateLimiter, async (req, res) => {
     const existingLocalAdmins = await db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.isSuperAdmin, true), isNotNull(users.passwordHash)))
+      .where(eq(users.isSuperAdmin, true))
       .limit(1);
 
     if (existingLocalAdmins.length > 0) {
@@ -79,7 +174,43 @@ router.post('/claim-admin', authRateLimiter, async (req, res) => {
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const passwordHash = await hashPassword(parsed.data.password);
-    const [defaultTenant] = await db.select().from(tenants).orderBy(tenants.id).limit(1);
+    let [defaultTenant] = await db.select().from(tenants).orderBy(tenants.id).limit(1);
+    if (!defaultTenant) {
+      const [basicPlan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.code, 'basic')).limit(1);
+      if (!basicPlan) return res.status(503).json({ error: 'Platform setup is not ready. Please contact support.' });
+      const platformExpiry = new Date('2099-12-31T23:59:59.000Z');
+      [defaultTenant] = await insertAndFetch(db, tenants, {
+        companyCode: 'ANZ-PLATFORM',
+        name: 'ANZ Hi-Tech Solutions',
+        tradeName: 'ANZ Hi-Tech Solutions',
+        email: parsed.data.email.trim().toLowerCase(),
+        phone: '',
+        status: 'active',
+        planId: basicPlan.id,
+        subscriptionExpiresAt: platformExpiry,
+      });
+      await db.insert(companies).values({
+        tenantId: defaultTenant.id,
+        registeredName: 'ANZ Hi-Tech Solutions',
+        tradeName: 'ANZ Hi-Tech Solutions',
+        email: parsed.data.email.trim().toLowerCase(),
+        phone: '',
+        city: 'Chattogram',
+        invoicePrefix: 'ANZ-INV-',
+        jobPrefixImport: 'ANZ-IMP-',
+        jobPrefixExport: 'ANZ-EXP-',
+        defaultCurrency: 'BDT',
+      });
+      await db.insert(tenantSubscriptions).values({
+        tenantId: defaultTenant.id,
+        planId: basicPlan.id,
+        status: 'active',
+        billingCycle: 'annual',
+        amountBdt: '0.00',
+        expiresAt: platformExpiry,
+        paymentRef: 'PLATFORM-BOOTSTRAP',
+      });
+    }
     const [superAdminRole] = await db.select().from(roles).where(eq(roles.slug, 'super_admin')).limit(1);
 
     const existingUser = await db
@@ -187,6 +318,12 @@ router.post('/login', authRateLimiter, async (req, res) => {
       });
     }
 
+    if (user.status === 'pending') {
+      return res.status(403).json({ error: 'Your account request is waiting for Super Admin approval.' });
+    }
+    if (user.status === 'rejected') {
+      return res.status(403).json({ error: 'Your account request was not approved. Contact support for help.' });
+    }
     if (user.status !== 'active') {
       return res.status(403).json({ error: 'Account is inactive. Contact your company administrator.' });
     }

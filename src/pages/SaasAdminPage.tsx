@@ -23,7 +23,7 @@ interface TenantRow {
   tradeName: string;
   email: string;
   phone: string;
-  status: 'active' | 'trial' | 'suspended' | 'expired';
+  status: 'active' | 'trial' | 'suspended' | 'expired' | 'pending' | 'rejected';
   planId: number;
   planName: string;
   maxUsers: number;
@@ -32,6 +32,7 @@ interface TenantRow {
   subscriptionExpiresAt: string | null;
   userCount: number;
   jobCount: number;
+  requestedByName?: string;
 }
 
 interface PlanRow {
@@ -108,7 +109,7 @@ export const SaasAdminPage: React.FC<{ onNavigate: (p: NavPage) => void }> = ({ 
     }
   };
 
-  const handleTenantStatus = async (id: number, status: 'active' | 'trial' | 'suspended' | 'expired') => {
+  const handleTenantStatus = async (id: number, status: TenantRow['status']) => {
     try {
       await apiRequest(`/saas/tenants/${id}`, { method: 'PATCH', body: { status } });
       notify('success', `Company status updated to ${status}`);
@@ -172,7 +173,7 @@ export const SaasAdminPage: React.FC<{ onNavigate: (p: NavPage) => void }> = ({ 
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Companies ({tenantsList.length})
+              Companies ({tenantsList.length}){tenantsList.some((tenant) => tenant.status === 'pending') ? ` · ${tenantsList.filter((tenant) => tenant.status === 'pending').length} pending` : ''}
             </button>
             <button
               type="button"
@@ -286,6 +287,8 @@ export const SaasAdminPage: React.FC<{ onNavigate: (p: NavPage) => void }> = ({ 
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           <span className="font-mono-num">{tn.companyCode}</span> · {tn.email}
                         </div>
+                        {tn.status === 'pending' && tn.requestedByName && <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">Requested by {tn.requestedByName}</div>}
+                        {tn.status === 'pending' && tn.phone && <div className="text-xs text-slate-500 dark:text-slate-400">Phone: {tn.phone}</div>}
                       </td>
                       <td className="py-3 px-4 text-xs">
                         <div className="font-medium text-slate-800 dark:text-slate-200">
@@ -308,7 +311,7 @@ export const SaasAdminPage: React.FC<{ onNavigate: (p: NavPage) => void }> = ({ 
                           onChange={(e) =>
                             handleTenantStatus(
                               tn.id,
-                              e.target.value as 'active' | 'trial' | 'suspended' | 'expired'
+                              e.target.value as TenantRow['status']
                             )
                           }
                           aria-label={`Status for ${tn.name}`}
@@ -318,9 +321,15 @@ export const SaasAdminPage: React.FC<{ onNavigate: (p: NavPage) => void }> = ({ 
                           <option value="trial">Trial</option>
                           <option value="suspended">Suspended</option>
                           <option value="expired">Expired</option>
+                          <option value="pending">Pending approval</option>
+                          <option value="rejected">Rejected</option>
                         </select>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {tn.status === 'pending' && <div className="mb-2 flex justify-end gap-2">
+                          <button type="button" onClick={() => handleTenantStatus(tn.id, 'trial')} className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">Approve · 30-day trial</button>
+                          <button type="button" onClick={() => handleTenantStatus(tn.id, 'rejected')} className="rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/30">Reject</button>
+                        </div>}
                         <button
                           type="button"
                           onClick={() => handleOpenWorkspace(tn.id)}

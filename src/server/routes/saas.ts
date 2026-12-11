@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { count, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, insertAndFetch, updateAndFetch, isUniqueViolation } from '../../db/index.ts';
 import {
@@ -35,7 +35,7 @@ const updateTenantSchema = z.object({
   email: z.string().email().optional(),
   phone: z.string().max(50).optional(),
   planId: z.coerce.number().int().positive().optional(),
-  status: z.enum(['active', 'trial', 'suspended', 'expired']).optional(),
+  status: z.enum(['active', 'trial', 'suspended', 'expired', 'pending', 'rejected']).optional(),
   extendDays: z.coerce.number().int().min(1).max(730).optional(),
 });
 
@@ -140,6 +140,11 @@ router.get('/tenants', async (_req: AuthRequest, res) => {
       .from(users)
       .groupBy(users.tenantId);
 
+    const pendingOwners = await db
+      .select({ tenantId: users.tenantId, fullName: users.fullName })
+      .from(users)
+      .where(eq(users.status, 'pending'));
+
     const jobCounts = await db
       .select({ tenantId: jobs.tenantId, total: count() })
       .from(jobs)
@@ -153,6 +158,7 @@ router.get('/tenants', async (_req: AuthRequest, res) => {
         ...t,
         userCount: userMap.get(t.id) || 0,
         jobCount: jobMap.get(t.id) || 0,
+        requestedByName: pendingOwners.find((owner) => owner.tenantId === t.id)?.fullName || '',
       })),
     });
   } catch (error) {
@@ -280,13 +286,37 @@ router.patch('/tenants/:id', async (req: AuthRequest, res) => {
       );
     }
 
-    const [updated] = await updateAndFetch(db, tenants, eq(tenants.id, tenantId), updates);
+    const updated = await db.transaction(async (tx) => {
+      const [tenant] = await updateAndFetch(tx, tenants, eq(tenants.id, tenantId), updates);
+      if (parsed.data.status === 'trial' || parsed.data.status === 'active') {
+        const approvalExpiry = existing.status === 'pending' ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) : undefined;
+        await tx.update(users).set({ status: 'active', updatedAt: new Date() }).where(and(eq(users.tenantId, tenantId), inArray(users.status, ['pending', 'rejected'])));
+        await tx.update(tenantSubscriptions).set({
+          status: parsed.data.status,
+          ...(approvalExpiry ? { startedAt: new Date(), expiresAt: approvalExpiry } : {}),
+        }).where(and(eq(tenantSubscriptions.tenantId, tenantId), inArray(tenantSubscriptions.status, ['pending', 'rejected'])));
+        if (approvalExpiry) {
+          await tx.update(tenants).set({
+            subscriptionExpiresAt: approvalExpiry,
+            trialEndsAt: parsed.data.status === 'trial' ? approvalExpiry : null,
+          }).where(eq(tenants.id, tenantId));
+        }
+      } else if (parsed.data.status === 'rejected') {
+        await tx.update(users).set({ status: 'rejected', updatedAt: new Date() }).where(and(eq(users.tenantId, tenantId), eq(users.status, 'pending')));
+        await tx.update(tenantSubscriptions).set({ status: 'rejected' }).where(and(eq(tenantSubscriptions.tenantId, tenantId), eq(tenantSubscriptions.status, 'pending')));
+      }
+      return tenant;
+    });
 
     await writeAuditLog({
       tenantId: updated.id,
       userId: req.authUser!.id,
       userEmail: req.authUser!.email,
-      action: 'UPDATE',
+      action: existing.status === 'pending' && (parsed.data.status === 'trial' || parsed.data.status === 'active')
+        ? 'SIGNUP_APPROVED'
+        : parsed.data.status === 'rejected'
+          ? 'SIGNUP_REJECTED'
+          : 'UPDATE',
       module: 'saas',
       resourceType: 'tenant',
       resourceId: updated.id,

@@ -1,12 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { db, updateAndFetch } from '../../db/index.ts';
 import {
   loginSessions,
   permissions,
   rolePermissions,
   roles,
-  tenants,
   userRoles,
   users,
 } from '../../db/schema.ts';
@@ -95,53 +94,7 @@ export async function syncFirebaseUserToDb(uid: string, email: string, displayNa
     return linked;
   }
 
-  // First-time Google sign-in: attach to primary tenant and check if any super admin exists
-  const [defaultTenant] = await db.select().from(tenants).orderBy(tenants.id).limit(1);
-  const existingSuperAdmins = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.isSuperAdmin, true))
-    .limit(1);
-
-  const shouldBeSuperAdmin =
-    normalizedEmail === 'enggolbar@gmail.com' || existingSuperAdmins.length === 0;
-
-  // Use safe upsert on firebaseUid to handle concurrent requests cleanly
-  await db
-    .insert(users)
-    .values({
-      tenantId: defaultTenant ? defaultTenant.id : null,
-      firebaseUid: uid,
-      email: normalizedEmail,
-      fullName: displayName || normalizedEmail.split('@')[0],
-      designation: shouldBeSuperAdmin ? 'Platform Super Admin' : 'Company Administrator',
-      isSuperAdmin: shouldBeSuperAdmin,
-      status: 'active',
-      lastLoginAt: new Date(),
-    })
-    .onDuplicateKeyUpdate({ set: {
-        email: normalizedEmail,
-        lastLoginAt: new Date(),
-        updatedAt: new Date(),
-      } });
-  const [created] = await db.select().from(users).where(eq(users.firebaseUid, uid)).limit(1);
-  if (!created) throw new Error('Unable to load the signed-in MySQL user after insert.');
-
-  // Assign appropriate default role
-  const targetSlug = shouldBeSuperAdmin ? 'super_admin' : 'company_admin';
-  const [roleRow] = await db.select().from(roles).where(eq(roles.slug, targetSlug)).limit(1);
-  if (roleRow) {
-    await db
-      .insert(userRoles)
-      .values({
-        tenantId: created.tenantId,
-        userId: created.id,
-        roleId: roleRow.id,
-      })
-      .onDuplicateKeyUpdate({ set: { userId: sql`user_id` } });
-  }
-
-  return created;
+  throw new Error('No approved ERP account is registered for this Google account. Submit a company sign-up request first.');
 }
 
 export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {

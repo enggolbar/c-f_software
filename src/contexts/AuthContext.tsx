@@ -66,8 +66,8 @@ interface AuthContextValue {
   toggleDarkMode: () => void;
   notify: (type: ToastItem['type'], message: string) => void;
   dismissToast: (id: number) => void;
-  signInWithGoogle: () => Promise<void>;
-  signInLocal: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: (adminOnly?: boolean) => Promise<void>;
+  signInLocal: (email: string, password: string, adminOnly?: boolean) => Promise<void>;
   signInDemo: () => Promise<void>;
   claimFirstAdmin: (fullName: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -140,7 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, [loadSessionFromServer]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (adminOnly = false) => {
     setLoading(true);
     try {
       const result = await signInWithPopup(auth, googleAuthProvider);
@@ -148,8 +148,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setTokenProvider(() => result.user.getIdToken());
       setAuthMode('firebase');
       const data = await loadSessionFromServer();
+      if (adminOnly && !data.user.isSuperAdmin) {
+        await firebaseSignOut(auth).catch(() => undefined);
+        setTokenProvider(null);
+        setSession(null);
+        setAuthMode('none');
+        throw new Error('This Google account does not have Super Admin access.');
+      }
       notify('success', `Welcome, ${data.user.fullName}`);
     } catch (err: unknown) {
+      if (adminOnly) {
+        await firebaseSignOut(auth).catch(() => undefined);
+        setTokenProvider(null);
+        setSession(null);
+        setAuthMode('none');
+      }
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
       notify('error', msg);
       throw err;
@@ -159,9 +172,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [loadSessionFromServer, notify]);
 
   const signInLocal = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, adminOnly = false) => {
       setLoading(true);
       try {
+        if (adminOnly && authMode === 'firebase') {
+          await firebaseSignOut(auth).catch(() => undefined);
+          setTokenProvider(null);
+          setInMemoryToken(null);
+          setSession(null);
+          setAuthMode('none');
+        }
         const res = await apiRequest<{ token: string }>('/auth/login', {
           method: 'POST',
           body: { email, password },
@@ -171,6 +191,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setInMemoryToken(res.token);
         setAuthMode('local');
         const data = await loadSessionFromServer();
+        if (adminOnly && !data.user.isSuperAdmin) {
+          setInMemoryToken(null);
+          setSession(null);
+          setAuthMode('none');
+          throw new Error('This account does not have Super Admin access.');
+        }
         notify('success', `Signed in as ${data.user.fullName}`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Sign-in failed.';
@@ -180,7 +206,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setLoading(false);
       }
     },
-    [loadSessionFromServer, notify]
+    [authMode, loadSessionFromServer, notify]
   );
 
   const signInDemo = useCallback(async () => {

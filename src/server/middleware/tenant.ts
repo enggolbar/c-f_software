@@ -74,6 +74,10 @@ export const resolveTenant = async (req: AuthRequest, res: Response, next: NextF
       return res.status(404).json({ error: 'Assigned company tenant does not exist.' });
     }
 
+    if (!req.authUser.isSuperAdmin && (tenantRecord.status === 'pending' || tenantRecord.status === 'rejected')) {
+      return res.status(403).json({ error: tenantRecord.status === 'pending' ? 'Company account is waiting for Super Admin approval.' : 'Company account registration was not approved.' });
+    }
+
     if (!req.authUser.isSuperAdmin && (tenantRecord.status === 'suspended' || tenantRecord.status === 'expired')) {
       return res.status(403).json({
         error: `Company account is currently ${tenantRecord.status}. Please contact ANZ Hi-Tech Solutions support.`,

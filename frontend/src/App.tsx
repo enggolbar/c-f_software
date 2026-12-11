@@ -30,7 +30,8 @@ import { DocumentArchivePage } from './modules/m22-documents/DocumentArchivePage
 
 const ErpWorkspace: React.FC = () => {
   const { session, loading } = useAuth();
-  const [activePage, setActivePage] = useState<NavPage>('dashboard');
+  const adminPortal = window.location.pathname.replace(/\/$/, '') === '/admin';
+  const [activePage, setActivePage] = useState<NavPage>(() => adminPortal ? 'saas' : 'dashboard');
   const [activeFeature, setActiveFeature] = useState('');
   const [activeFeatureGroup, setActiveFeatureGroup] = useState('');
   const [featureModulePage, setFeatureModulePage] = useState<NavPage | undefined>();
@@ -43,7 +44,7 @@ const ErpWorkspace: React.FC = () => {
     );
   }
 
-  if (!session) {
+  if (!session || (adminPortal && !session.user.isSuperAdmin)) {
     return <AuthScreen />;
   }
 
