@@ -184,9 +184,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const signInDemo = useCallback(async () => {
-    if (!import.meta.env.DEV) {
-      throw new Error('Demo access is available only in development.');
-    }
     setLoading(true);
     try {
       setDemoMode(true);

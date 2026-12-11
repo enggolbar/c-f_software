@@ -10,7 +10,7 @@ export const AuthScreen: React.FC = () => {
   const [canClaimAdmin, setCanClaimAdmin] = useState(false);
   // Keep the local demo entry visible even when the database is unavailable;
   // the sign-in request will report a clear error if its workspace cannot load.
-  const demoAvailable = import.meta.env.DEV;
+  const demoAvailable = true;
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
