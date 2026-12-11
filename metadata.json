@@ -1,0 +1,6 @@
+{
+  "name": "ANZ C&F ERP",
+  "description": "Multi-Tenant Clearing & Forwarding Management SaaS ERP for Bangladesh by ANZ Hi-Tech Solutions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

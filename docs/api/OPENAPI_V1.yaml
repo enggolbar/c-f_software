@@ -1,0 +1,263 @@
+openapi: 3.0.3
+info:
+  title: ANZ C&F ERP REST API v1
+  version: 1.0.0
+  description: >
+    Multi-Tenant Clearing & Forwarding ERP REST API for Bangladesh (Chattogram Port & NBR workflows).
+    All authenticated endpoints resolve tenant isolation server-side via Bearer token identity.
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    SuperAdminTenantHeader:
+      name: X-SuperAdmin-Tenant-Id
+      in: header
+      required: false
+      description: Optional company switch header honored strictly for verified Platform Super Admins.
+      schema:
+        type: integer
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      summary: Service health check
+      security: []
+      responses:
+        '200':
+          description: Service online
+  /auth/bootstrap-status:
+    get:
+      summary: Check first-run Super Admin initialization status
+      security: []
+      responses:
+        '200':
+          description: Returns needsBootstrap boolean
+  /auth/login:
+    post:
+      summary: Authenticate tenant staff user with email & password
+      security: []
+      responses:
+        '200':
+          description: Returns signed session token and active tenant context
+  /auth/me:
+    get:
+      summary: Resolve authenticated session, roles, permissions, and active company workspace
+      responses:
+        '200':
+          description: Session object
+  /dashboard:
+    get:
+      summary: M16 Real-time operational & financial KPIs for active tenant
+      responses:
+        '200':
+          description: KPI metrics, job profitability chart data, and recent jobs
+  /clients:
+    get:
+      summary: M04 List active tenant importer/exporter clients
+      responses:
+        '200':
+          description: Client list
+    post:
+      summary: M04 Create new client inside active tenant
+      responses:
+        '201':
+          description: Created client
+  /jobs:
+    get:
+      summary: M05/M06 List tenant Import & Export jobs with live M12 profitability
+      responses:
+        '200':
+          description: Job list
+    post:
+      summary: M05/M06 Open new Import (10-step) or Export (9-step) C&F job
+      responses:
+        '201':
+          description: Created job
+  /jobs/{id}/status:
+    patch:
+      summary: Transition job to next Bangladesh C&F workflow step and log immutable history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Updated job
+  /jobs/{id}/history:
+    get:
+      summary: View immutable workflow transition history for a tenant-owned job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Status history entries
+  /customs:
+    get:
+      summary: M07 List tenant Bill of Entry & Bill of Export declarations
+      responses:
+        '200':
+          description: Declarations list
+    post:
+      summary: M07 Record manual Bill of Entry / Bill of Export with NBR duty breakdown
+      responses:
+        '201':
+          description: Created declaration
+  /customs/{id}:
+    patch:
+      summary: M07 Update assessment status or mark Verified by Authorized Officer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Updated declaration
+  /port:
+    get:
+      summary: M08/M09 List Chattogram Port container yard & shipping records
+      responses:
+        '200':
+          description: Container list
+    post:
+      summary: M08/M09 Register container, vessel, terminal, DO, and port/demurrage charges
+      responses:
+        '201':
+          description: Created container record
+  /transport:
+    get:
+      summary: M10 List truck/prime-mover transport trips & delivery challans
+      responses:
+        '200':
+          description: Trips list
+    post:
+      summary: M10 Dispatch vehicle & issue delivery challan
+      responses:
+        '201':
+          description: Created trip
+  /invoices:
+    get:
+      summary: M13 List client Service & Expense Reimbursement invoices with due balances
+      responses:
+        '200':
+          description: Invoices list
+    post:
+      summary: M13 Issue new client invoice separating Service Fee and Recoverable Disbursements
+      responses:
+        '201':
+          description: Created invoice
+  /invoices/{id}/payment:
+    post:
+      summary: Record client receipt and create balanced cash/bank and receivable journal entries
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Updated invoice balance and status
+  /bills:
+    get:
+      summary: List tenant supplier bills, outstanding amounts, payment history and linked journal references
+      responses:
+        '200':
+          description: Supplier bill register
+    post:
+      summary: Process supplier bill and post expense/input VAT against accounts payable in one transaction
+      responses:
+        '201':
+          description: Bill and balanced journal posted
+  /bills/{id}/payment:
+    post:
+      summary: Record partial or full supplier payment and post payable settlement against cash or bank
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Updated supplier bill balance and posted payment
+  /accounting/ledger:
+    get:
+      summary: Read tenant-scoped account ledger with opening balance, date range and running balance
+      parameters:
+        - name: accountCode
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Account ledger and period totals
+  /accounting/vouchers:
+    get:
+      summary: M14 List posted double-entry vouchers and live computed Trial Balance
+      responses:
+        '200':
+          description: Vouchers and Trial Balance
+    post:
+      summary: M14 Post balanced Double-Entry Journal Voucher (Total Debit = Total Credit enforced)
+      responses:
+        '201':
+          description: Posted voucher
+  /company:
+    get:
+      summary: M02 View active company legal profile, BIN, TIN, and C&F license
+      responses:
+        '200':
+          description: Company settings
+    put:
+      summary: M02 Update company profile
+      responses:
+        '200':
+          description: Updated company profile
+  /users:
+    get:
+      summary: M03 List tenant staff users and 12 C&F roles
+      responses:
+        '200':
+          description: Users and roles
+    post:
+      summary: M03 Create staff user within plan user quota
+      responses:
+        '201':
+          description: Created user
+  /audit-logs:
+    get:
+      summary: M18 View immutable tenant activity and security audit logs
+      responses:
+        '200':
+          description: Audit log list
+  /saas/overview:
+    get:
+      summary: M01 Super Admin multi-company subscription & MRR overview
+      responses:
+        '200':
+          description: Platform metrics
